@@ -2,6 +2,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -9,14 +13,45 @@
       self,
       nixpkgs,
       flake-utils,
+      rust-overlay,
     }:
     flake-utils.lib.eachDefaultSystem (
       system:
       let
-        pkgs = nixpkgs.legacyPackages.${system};
+        pkgs = import nixpkgs {
+          inherit system;
+          overlays = [ (import rust-overlay) ];
+        };
+        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+          extensions = [
+            "rust-src"
+            "rust-analyzer"
+          ];
+        };
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
+        };
+
+        runtimeLibs = with pkgs; [
+          # Wayland & X11
+          wayland
+          libxkbcommon
+          libx11
+          libxcursor
+          libxi
+          libxrandr
+          libxcb
+
+          # Graphics & Fonts
+          vulkan-loader
+          libGL
+          fontconfig
+          freetype
+        ];
       in
       {
-        packages.default = pkgs.rustPlatform.buildRustPackage {
+        packages.default = rustPlatform.buildRustPackage {
           pname = "bgEasyLax";
           version = "0.1.0";
           src = ./.;
@@ -25,14 +60,19 @@
 
           nativeBuildInputs = with pkgs; [
             pkg-config
-            clang
             llvmPackages.libclang
           ];
 
-          buildInputs = with pkgs; [
-            opencv
-            qt6.qtbase
-          ];
+          buildInputs =
+            with pkgs;
+            [
+              opencv
+            ]
+            ++ runtimeLibs;
+
+          postFixup = ''
+            patchelf --add-rpath ${pkgs.lib.makeLibraryPath runtimeLibs} $out/bin/bgEasyLax
+          '';
 
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
 
@@ -45,23 +85,13 @@
         devShells.default = pkgs.mkShell {
           inputsFrom = [ self.packages.${system}.default ];
 
-          nativeBuildInputs = with pkgs; [
-            cargo
-            rustc
-            rustfmt
-            rust-analyzer
-            pkg-config
-
-            clang
-            llvmPackages.libclang
+          nativeBuildInputs = [
+            rustToolchain
           ];
 
-          buildInputs = with pkgs; [
-            opencv
-            qt6.qtbase
-          ];
-
+          RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
         };
 
         apps.default = {
@@ -71,4 +101,3 @@
       }
     );
 }
-
