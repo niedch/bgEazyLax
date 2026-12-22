@@ -7,3 +7,4 @@ edition = "2024"
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 opencv = "0.102.0"
+clap = { version = "4.6.10", features = ["derive"] }

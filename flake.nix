@@ -60,6 +60,7 @@
 
           nativeBuildInputs = with pkgs; [
             pkg-config
+            llvmPackages.clang
             llvmPackages.libclang
           ];
 
@@ -75,6 +76,7 @@
           '';
 
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+          CLANG_PATH = "${pkgs.llvmPackages.clang}/bin/clang";
 
           meta = {
             description = "Real-time webcam face detection application using OpenCV";
@@ -91,7 +93,14 @@
 
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+          CLANG_PATH = "${pkgs.llvmPackages.clang}/bin/clang";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath (
+            runtimeLibs
+            ++ [
+              pkgs.opencv
+              pkgs.llvmPackages.libclang.lib
+            ]
+          );
         };
 
         apps.default = {
