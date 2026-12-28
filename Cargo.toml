@@ -4,7 +4,26 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+# Existing prototype dependencies (preserved)
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 opencv = "0.102.0"
 clap = { version = "4.6.10", features = ["derive"] }
+
+# Wayland client toolkit & core protocol bindings
+smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+
+# Event loop multiplexing & Unix signal handling
+calloop = { version = "0.14", features = ["signals"] }
+
+# Image decoding (PNG, JPEG, WebP)
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+
+# High-performance SIMD image resizing
+fast_image_resize = { version = "5", features = ["image"] }
+
+# Error handling & structured logging
+anyhow = "1.0"
+log = "0.4"
+env_logger = "0.11"
