@@ -1,2 +1,7 @@
 [tools]
 rust = "1.100"
+
+[tasks.develop]
+description = "Runs project"
+run = "cargo run ."
+
