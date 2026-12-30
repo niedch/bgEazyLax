@@ -3,8 +3,12 @@ rust = "1.100"
 
 [tasks.develop]
 description = "Runs project"
-run = "RUST_LOG=debug cargo run -- --image assets/background.jpg"
+run = "RUST_LOG=debug cargo run -- "
 
 [tasks.build]
 description = "Runs project"
 run = "cargo build"
+
+[tasks.release]
+description = "Runs project"
+run = "cargo build --release"

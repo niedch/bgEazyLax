@@ -3,29 +3,37 @@ mod render;
 mod wayland;
 
 use std::sync::Arc;
-
 use anyhow::Context;
 use calloop::EventLoop;
 use calloop::signals::{Signal, Signals};
-use clap::Parser;
 use log::info;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 
-use crate::cli::Args;
+use crate::cli::{Cli, Command, DaemonArgs};
+use clap::Parser;
 use crate::render::LoadedImage;
 use crate::wayland::AppState;
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
-    let args = Args::parse();
+    let cli = Cli::parse();
 
-    let loaded = LoadedImage::load(&args.image)
-        .with_context(|| format!("Failed to load wallpaper image: {}", args.image.display()))?;
+    match cli.command {
+        Command::Daemon(daemon_args) => daemon(daemon_args),
+        Command::Dmenu(_dmenu_args) => todo!(),
+        Command::Gui(_gui_args) => todo!(),
+    }
+
+}
+
+fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
+    let loaded = LoadedImage::load(&daemon_args.image.as_path())
+        .with_context(|| format!("Failed to load wallpaper image: {}", daemon_args.image.display()))?;
     info!(
         "Loaded image {} ({}x{})",
-        args.image.display(),
+        daemon_args.image.display(),
         loaded.width,
         loaded.height
     );
@@ -38,7 +46,7 @@ fn main() -> anyhow::Result<()> {
         .context("Failed to initialize Wayland registry and event queue")?;
     let qh = event_queue.handle();
 
-    let mut app_state = AppState::new(&globals, &qh, image, args)
+    let mut app_state = AppState::new(&globals, &qh, image, daemon_args)
         .context("Failed to initialize application state. Note: zwlr_layer_shell_v1 is required (GNOME is unsupported)")?;
 
     event_queue

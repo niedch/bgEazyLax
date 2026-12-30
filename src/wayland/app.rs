@@ -15,7 +15,7 @@ use wayland_client::{
     protocol::{wl_output, wl_surface},
 };
 
-use crate::cli::Args;
+use crate::cli::DaemonArgs;
 use crate::render::LoadedImage;
 
 use super::OutputSurface;
@@ -29,7 +29,7 @@ pub struct AppState {
     pub layer_shell: LayerShell,
     pub surfaces: Vec<OutputSurface>,
     pub image: Arc<LoadedImage>,
-    pub args: Args,
+    pub args: DaemonArgs,
     pub exit: bool,
 }
 
@@ -38,7 +38,7 @@ impl AppState {
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
         image: Arc<LoadedImage>,
-        args: Args,
+        args: DaemonArgs,
     ) -> Result<Self, anyhow::Error> {
         let registry_state = RegistryState::new(globals);
         let output_state = OutputState::new(globals, qh);
