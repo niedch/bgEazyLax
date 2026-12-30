@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{Context, Result, bail, ensure};
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 use image::RgbaImage;
@@ -17,7 +17,11 @@ impl LoadedImage {
         if width == 0 || height == 0 {
             bail!("image dimensions must be non-zero (got {width}x{height})");
         }
-        Ok(Self { rgba, width, height })
+        Ok(Self {
+            rgba,
+            width,
+            height,
+        })
     }
 
     pub fn load(path: &Path) -> Result<Self> {

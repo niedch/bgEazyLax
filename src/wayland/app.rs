@@ -1,39 +1,24 @@
 use std::sync::Arc;
 
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState, Region},
+    compositor::{CompositorHandler, CompositorState},
     delegate_dispatch2, delegate_registry,
     output::{OutputHandler, OutputState},
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
-    shell::{
-        wlr_layer::{
-            Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
-            LayerSurfaceConfigure,
-        },
-        WaylandSurface,
-    },
-    shm::{slot::SlotPool, Shm, ShmHandler},
+    shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
+    shm::{Shm, ShmHandler},
 };
 use wayland_client::{
-    globals::GlobalList,
-    protocol::{wl_output, wl_shm, wl_surface},
     Connection, QueueHandle,
+    globals::GlobalList,
+    protocol::{wl_output, wl_surface},
 };
 
 use crate::cli::Args;
 use crate::render::LoadedImage;
 
-/// Represents an active wallpaper surface for a specific physical monitor.
-pub struct OutputSurface {
-    pub output: wl_output::WlOutput,
-    pub layer_surface: LayerSurface,
-    pub pool: SlotPool,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: i32,
-    pub configured: bool,
-}
+use super::OutputSurface;
 
 /// Central application state holding Wayland globals, output tracking, and image data.
 pub struct AppState {
@@ -75,56 +60,13 @@ impl AppState {
     }
 
     pub fn render_surface(&mut self, idx: usize) {
-        let image = Arc::clone(&self.image);
         let Some(surf) = self.surfaces.get_mut(idx) else {
             return;
         };
 
-        if !(surf.configured && surf.width > 0 && surf.height > 0) {
-            return;
+        if let Err(e) = surf.draw(&self.image) {
+            log::error!("Failed to draw surface: {e:?}");
         }
-
-        let phys_w = surf.width.saturating_mul(surf.scale_factor as u32);
-        let phys_h = surf.height.saturating_mul(surf.scale_factor as u32);
-        let Some(stride) = phys_w.checked_mul(4) else {
-            log::error!("Buffer stride overflow for dimensions {phys_w}x{phys_h}");
-            return;
-        };
-
-        let _ = surf.layer_surface.set_buffer_scale(surf.scale_factor as u32);
-
-        let (buffer, canvas) = match surf.pool.create_buffer(
-            phys_w as i32,
-            phys_h as i32,
-            stride as i32,
-            wl_shm::Format::Xrgb8888,
-        ) {
-            Ok(res) => res,
-            Err(e) => {
-                log::error!("Failed to allocate SlotPool buffer: {e:?}");
-                return;
-            }
-        };
-
-        if let Err(e) = image.render_to_canvas(phys_w, phys_h, canvas) {
-            log::error!("Error rendering image to canvas: {e:?}");
-            return;
-        }
-
-        if let Err(e) = buffer.attach_to(surf.layer_surface.wl_surface()) {
-            log::error!("Failed to attach buffer to surface: {e:?}");
-            return;
-        }
-
-        surf.layer_surface
-            .wl_surface()
-            .damage_buffer(0, 0, phys_w as i32, phys_h as i32);
-        surf.layer_surface.commit();
-
-        log::debug!(
-            "Presented frame on surface: {phys_w}x{phys_h} (scale {})",
-            surf.scale_factor
-        );
     }
 }
 
@@ -170,53 +112,27 @@ impl OutputHandler for AppState {
             return;
         }
 
-        if self.surfaces.iter().any(|s| s.output == output) {
-            log::debug!("Output {:?} already has an active surface; skipping", info.name);
+        if self.surfaces.iter().any(|s| s.matches_output(&output)) {
+            log::debug!(
+                "Output {:?} already has an active surface; skipping",
+                info.name
+            );
             return;
         }
 
         log::info!("Creating wallpaper surface for output: {:?}", info.name);
 
-        let wl_surface = self.compositor_state.create_surface(qh);
-
-        let region = Region::new(&self.compositor_state).ok();
-        if let Some(ref r) = region {
-            wl_surface.set_input_region(Some(r.wl_region()));
-        }
-
-        let layer_surface = self.layer_shell.create_layer_surface(
-            qh,
-            wl_surface,
-            Layer::Background,
-            Some("bgeazylax-wallpaper"),
-            Some(&output),
-        );
-
-        layer_surface.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
-        layer_surface.set_exclusive_zone(-1);
-        layer_surface.set_keyboard_interactivity(KeyboardInteractivity::None);
-        layer_surface.set_size(0, 0);
-
-        layer_surface.commit();
-        drop(region);
-
-        let pool = match SlotPool::new(4096, &self.shm) {
-            Ok(pool) => pool,
-            Err(e) => {
-                log::error!("Failed to create SlotPool: {e:?}");
-                return;
-            }
-        };
-
-        self.surfaces.push(OutputSurface {
+        match OutputSurface::new(
             output,
-            layer_surface,
-            pool,
-            width: 0,
-            height: 0,
-            scale_factor: info.scale_factor.max(1),
-            configured: false,
-        });
+            info.scale_factor,
+            &self.compositor_state,
+            &self.layer_shell,
+            &self.shm,
+            qh,
+        ) {
+            Ok(surf) => self.surfaces.push(surf),
+            Err(e) => log::error!("Failed to create OutputSurface for {:?}: {e:?}", info.name),
+        }
     }
 
     fn update_output(
@@ -229,18 +145,17 @@ impl OutputHandler for AppState {
             return;
         };
 
-        let Some(idx) = self.surfaces.iter().position(|s| s.output == output) else {
+        let Some(idx) = self.surfaces.iter().position(|s| s.matches_output(&output)) else {
             return;
         };
 
-        let new_scale = info.scale_factor.max(1);
-        if self.surfaces[idx].scale_factor != new_scale {
+        if self.surfaces[idx].set_scale(info.scale_factor) {
             log::info!(
-                "Scale factor changed for output {:?} to {new_scale}",
-                info.name
+                "Scale factor changed for output {:?} to {}",
+                info.name,
+                info.scale_factor
             );
-            self.surfaces[idx].scale_factor = new_scale;
-            if self.surfaces[idx].configured {
+            if self.surfaces[idx].is_configured() {
                 self.render_surface(idx);
             }
         }
@@ -253,14 +168,14 @@ impl OutputHandler for AppState {
         output: wl_output::WlOutput,
     ) {
         log::info!("Output destroyed; tearing down associated wallpaper surface");
-        self.surfaces.retain(|s| s.output != output);
+        self.surfaces.retain(|s| !s.matches_output(&output));
     }
 }
 
 impl LayerShellHandler for AppState {
     fn closed(&mut self, _conn: &Connection, _qh: &QueueHandle<Self>, layer: &LayerSurface) {
         log::info!("Layer surface closed by compositor");
-        self.surfaces.retain(|s| s.layer_surface != *layer);
+        self.surfaces.retain(|s| !s.matches_layer_surface(layer));
     }
 
     fn configure(
@@ -278,14 +193,15 @@ impl LayerShellHandler for AppState {
             return;
         }
 
-        let Some(idx) = self.surfaces.iter().position(|s| s.layer_surface == *layer) else {
+        let Some(idx) = self
+            .surfaces
+            .iter()
+            .position(|s| s.matches_layer_surface(layer))
+        else {
             return;
         };
 
-        self.surfaces[idx].width = logical_w;
-        self.surfaces[idx].height = logical_h;
-        self.surfaces[idx].configured = true;
-
+        self.surfaces[idx].configure(logical_w, logical_h);
         self.render_surface(idx);
     }
 }
@@ -301,16 +217,14 @@ impl CompositorHandler for AppState {
         let Some(idx) = self
             .surfaces
             .iter()
-            .position(|s| s.layer_surface.wl_surface() == surface)
+            .position(|s| s.matches_surface(surface))
         else {
             return;
         };
 
-        let new_scale = new_factor.max(1);
-        if self.surfaces[idx].scale_factor != new_scale {
-            log::info!("Surface scale factor changed to {new_scale}");
-            self.surfaces[idx].scale_factor = new_scale;
-            if self.surfaces[idx].configured {
+        if self.surfaces[idx].set_scale(new_factor) {
+            log::info!("Surface scale factor changed to {new_factor}");
+            if self.surfaces[idx].is_configured() {
                 self.render_surface(idx);
             }
         }

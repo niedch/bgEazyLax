@@ -52,7 +52,7 @@
       in
       {
         packages.default = rustPlatform.buildRustPackage {
-          pname = "bgEasyLax";
+          pname = "hyprLachs";
           version = "0.1.0";
           src = ./.;
 
@@ -79,8 +79,8 @@
           CLANG_PATH = "${pkgs.llvmPackages.clang}/bin/clang";
 
           meta = {
-            description = "Real-time webcam face detection application using OpenCV";
-            mainProgram = "bgEasyLax";
+            description = "Makes Background image handling a breeze";
+            mainProgram = "hyrpLachs";
           };
         };
 
@@ -105,7 +105,7 @@
 
         apps.default = {
           type = "app";
-          program = "${self.packages.${system}.default}/bin/bgEasyLax";
+          program = "${self.packages.${system}.default}/bin/hyprLachs";
         };
       }
     );
