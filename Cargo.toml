@@ -21,7 +21,7 @@ calloop = { version = "0.14", features = ["signals"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 # High-performance SIMD image resizing
-fast_image_resize = { version = "5", features = ["image"] }
+fast_image_resize = { version = "6", features = ["image"] }
 
 # Error handling & structured logging
 anyhow = "1.0"

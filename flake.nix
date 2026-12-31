@@ -88,6 +88,7 @@
 
           packages = with pkgs; [
             rofi
+            cargo-edit
           ];
 
           inputsFrom = [
@@ -98,6 +99,8 @@
             rustToolchain
           ];
 
+          CARGO = "${rustToolchain}/bin/cargo";
+          RUSTC = "${rustToolchain}/bin/rustc";
           RUST_SRC_PATH = "${rustToolchain}/lib/rustlib/src/rust/library";
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
           CLANG_PATH = "${pkgs.llvmPackages.clang}/bin/clang";

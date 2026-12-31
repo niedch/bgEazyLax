@@ -8,7 +8,7 @@ use calloop::EventLoop;
 use calloop::signals::{Signal, Signals};
 use log::info;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
-use std::io;
+use std::io::{self};
 use std::sync::Arc;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
@@ -104,7 +104,11 @@ fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
 fn dmenu(dmenu_args: DMenuArgs) -> anyhow::Result<()> {
     let menu = DMenuBuilder::new()
         .prompt("Select Testing prompt")
-        .add(DMenuRow::new("Testing1".into()).display_text("BG1").icon("/home/nic/Pictures/screenshot-2026-07-07_17-06-10.png"))
+        .add(
+            DMenuRow::new("Testing1".into())
+                .display_text("BG1")
+                .icon("/home/nic/Pictures/screenshot-2026-07-07_17-06-10.png"),
+        )
         .add(DMenuRow::new("Testing2".into()))
         .add(DMenuRow::new("Testing3".into()))
         .add(DMenuRow::new("Testing4".into()));
