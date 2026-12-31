@@ -1,20 +1,24 @@
 mod cli;
+mod dmenu;
 mod render;
 mod wayland;
 
-use std::sync::Arc;
 use anyhow::Context;
 use calloop::EventLoop;
 use calloop::signals::{Signal, Signals};
 use log::info;
 use smithay_client_toolkit::reexports::calloop_wayland_source::WaylandSource;
+use std::io;
+use std::sync::Arc;
 use wayland_client::Connection;
 use wayland_client::globals::registry_queue_init;
 
-use crate::cli::{Cli, Command, DaemonArgs};
-use clap::Parser;
+use crate::cli::{Cli, Command, DMenuArgs, DaemonArgs};
+use crate::dmenu::menu_builder::DMenuBuilder;
+use crate::dmenu::menu_row::DMenuRow;
 use crate::render::LoadedImage;
 use crate::wayland::AppState;
+use clap::Parser;
 
 fn main() -> anyhow::Result<()> {
     env_logger::init();
@@ -22,15 +26,18 @@ fn main() -> anyhow::Result<()> {
 
     match cli.command {
         Command::Daemon(daemon_args) => daemon(daemon_args),
-        Command::Dmenu(_dmenu_args) => todo!(),
+        Command::Dmenu(dmenu_args) => dmenu(dmenu_args),
         Command::Gui(_gui_args) => todo!(),
     }
-
 }
 
 fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
-    let loaded = LoadedImage::load(&daemon_args.image.as_path())
-        .with_context(|| format!("Failed to load wallpaper image: {}", daemon_args.image.display()))?;
+    let loaded = LoadedImage::load(&daemon_args.image.as_path()).with_context(|| {
+        format!(
+            "Failed to load wallpaper image: {}",
+            daemon_args.image.display()
+        )
+    })?;
     info!(
         "Loaded image {} ({}x{})",
         daemon_args.image.display(),
@@ -91,5 +98,19 @@ fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
     }
 
     info!("bgEasyLax daemon exited cleanly");
+    Ok(())
+}
+
+fn dmenu(dmenu_args: DMenuArgs) -> anyhow::Result<()> {
+    let menu = DMenuBuilder::new()
+        .prompt("Select Testing prompt")
+        .add(DMenuRow::new("Testing1".into()).display_text("BG1").icon("/home/nic/Pictures/screenshot-2026-07-07_17-06-10.png"))
+        .add(DMenuRow::new("Testing2".into()))
+        .add(DMenuRow::new("Testing3".into()))
+        .add(DMenuRow::new("Testing4".into()));
+
+    let mut stdout = io::stdout();
+    menu.write_to(&mut stdout)?;
+
     Ok(())
 }

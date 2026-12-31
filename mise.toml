@@ -9,6 +9,10 @@ run = "RUST_LOG=debug cargo run -- "
 description = "Runs project"
 run = "cargo build"
 
+[tasks.test]
+description = "Runs project"
+run = "cargo test"
+
 [tasks.release]
 description = "Runs project"
 run = "cargo build --release"

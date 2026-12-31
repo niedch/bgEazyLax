@@ -85,7 +85,14 @@
         };
 
         devShells.default = pkgs.mkShell {
-          inputsFrom = [ self.packages.${system}.default ];
+
+          packages = with pkgs; [
+            rofi
+          ];
+
+          inputsFrom = [
+            self.packages.${system}.default
+          ];
 
           nativeBuildInputs = [
             rustToolchain

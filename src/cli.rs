@@ -33,7 +33,10 @@ pub struct DaemonArgs {
 }
 
 #[derive(Parser, Debug, Clone, PartialEq, Eq)]
-pub struct DMenuArgs { }
+pub struct DMenuArgs {
+    #[arg(short, long)]
+    pub backgrounds: Option<Vec<String>>,
+}
 
 #[derive(Parser, Debug, Clone, PartialEq, Eq)]
 pub struct GuiArgs { }
