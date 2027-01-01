@@ -72,7 +72,7 @@
             ++ runtimeLibs;
 
           postFixup = ''
-            patchelf --add-rpath ${pkgs.lib.makeLibraryPath runtimeLibs} $out/bin/bgEasyLax
+            patchelf --add-rpath ${pkgs.lib.makeLibraryPath runtimeLibs} $out/bin/hyprLachs
           '';
 
           LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";

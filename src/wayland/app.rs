@@ -14,9 +14,7 @@ use wayland_client::{
     protocol::{wl_output, wl_surface},
 };
 
-use crate::cli::DaemonArgs;
-use crate::gpu::GpuContext;
-use crate::render::LoadedImage;
+use crate::{cli::DaemonArgs, gpu::gpu::GpuContext, image::LoadedImage};
 
 use super::OutputSurface;
 

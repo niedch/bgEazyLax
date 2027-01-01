@@ -1,7 +1,7 @@
 mod cli;
 mod dmenu;
 mod gpu;
-mod render;
+mod image;
 mod wayland;
 
 use anyhow::Context;
@@ -17,8 +17,8 @@ use wayland_client::globals::registry_queue_init;
 use crate::cli::{Cli, Command, DMenuArgs, DaemonArgs};
 use crate::dmenu::menu_builder::DMenuBuilder;
 use crate::dmenu::menu_row::DMenuRow;
-use crate::gpu::GpuContext;
-use crate::render::LoadedImage;
+use crate::gpu::gpu::GpuContext;
+use crate::image::LoadedImage;
 use crate::wayland::AppState;
 use clap::Parser;
 

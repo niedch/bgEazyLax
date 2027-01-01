@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
-use crate::render::LoadedImage;
+
+use crate::image::LoadedImage;
 
 pub struct GpuDeviceState {
     pub adapter: wgpu::Adapter,

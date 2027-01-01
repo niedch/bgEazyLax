@@ -20,7 +20,7 @@ use wayland_client::{
     protocol::{wl_output, wl_surface},
 };
 
-use crate::{gpu::GpuContext, render::LoadedImage};
+use crate::{gpu::gpu::GpuContext, image::LoadedImage};
 
 pub struct OutputSurface {
     // Drop order is critical: wgpu::Surface must be dropped before LayerSurface/wl_surface.
