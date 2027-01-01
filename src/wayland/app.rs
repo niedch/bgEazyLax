@@ -7,7 +7,6 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     shell::wlr_layer::{LayerShell, LayerShellHandler, LayerSurface, LayerSurfaceConfigure},
-    shm::{Shm, ShmHandler},
 };
 use wayland_client::{
     Connection, QueueHandle,
@@ -16,6 +15,7 @@ use wayland_client::{
 };
 
 use crate::cli::DaemonArgs;
+use crate::gpu::GpuContext;
 use crate::render::LoadedImage;
 
 use super::OutputSurface;
@@ -25,9 +25,12 @@ pub struct AppState {
     pub registry_state: RegistryState,
     pub output_state: OutputState,
     pub compositor_state: CompositorState,
-    pub shm: Shm,
     pub layer_shell: LayerShell,
+    // Drop order is critical: all wgpu::Surfaces in `surfaces` must be dropped
+    // before `gpu` (GpuContext) is dropped, because wgpu surfaces reference
+    // GPU resources owned by GpuContext. Rust drops fields in declaration order.
     pub surfaces: Vec<OutputSurface>,
+    pub gpu: GpuContext,
     pub image: Arc<LoadedImage>,
     pub args: DaemonArgs,
     pub exit: bool,
@@ -37,22 +40,22 @@ impl AppState {
     pub fn new(
         globals: &GlobalList,
         qh: &QueueHandle<Self>,
+        gpu: GpuContext,
         image: Arc<LoadedImage>,
         args: DaemonArgs,
     ) -> Result<Self, anyhow::Error> {
         let registry_state = RegistryState::new(globals);
         let output_state = OutputState::new(globals, qh);
         let compositor_state = CompositorState::bind(globals, qh)?;
-        let shm = Shm::bind(globals, qh)?;
         let layer_shell = LayerShell::bind(globals, qh)?;
 
         Ok(Self {
             registry_state,
             output_state,
             compositor_state,
-            shm,
             layer_shell,
             surfaces: Vec::new(),
+            gpu,
             image,
             args,
             exit: false,
@@ -64,7 +67,7 @@ impl AppState {
             return;
         };
 
-        if let Err(e) = surf.draw(&self.image) {
+        if let Err(e) = surf.draw(&mut self.gpu, &self.image, &self.compositor_state) {
             log::error!("Failed to draw surface: {e:?}");
         }
     }
@@ -80,12 +83,6 @@ impl ProvidesRegistryState for AppState {
     registry_handlers![OutputState];
 }
 
-impl ShmHandler for AppState {
-    fn shm_state(&mut self) -> &mut Shm {
-        &mut self.shm
-    }
-}
-
 impl OutputHandler for AppState {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output_state
@@ -93,7 +90,7 @@ impl OutputHandler for AppState {
 
     fn new_output(
         &mut self,
-        _conn: &Connection,
+        conn: &Connection,
         qh: &QueueHandle<Self>,
         output: wl_output::WlOutput,
     ) {
@@ -123,11 +120,12 @@ impl OutputHandler for AppState {
         log::info!("Creating wallpaper surface for output: {:?}", info.name);
 
         match OutputSurface::new(
+            self.gpu.instance(),
+            conn,
             output,
             info.scale_factor,
             &self.compositor_state,
             &self.layer_shell,
-            &self.shm,
             qh,
         ) {
             Ok(surf) => self.surfaces.push(surf),

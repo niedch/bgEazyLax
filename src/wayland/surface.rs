@@ -1,5 +1,10 @@
+use std::ptr::NonNull;
+
 use anyhow::{Context, Result};
 use log::debug;
+use raw_window_handle::{
+    RawDisplayHandle, RawWindowHandle, WaylandDisplayHandle, WaylandWindowHandle,
+};
 use smithay_client_toolkit::{
     compositor::{CompositorState, Region, SurfaceData},
     reexports::protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1,
@@ -9,32 +14,35 @@ use smithay_client_toolkit::{
             Anchor, KeyboardInteractivity, Layer, LayerShell, LayerSurface, LayerSurfaceData,
         },
     },
-    shm::{Shm, slot::SlotPool},
 };
 use wayland_client::{
-    Dispatch, QueueHandle,
-    protocol::{wl_output, wl_shm, wl_surface},
+    Connection, Dispatch, Proxy, QueueHandle,
+    protocol::{wl_output, wl_surface},
 };
 
-use crate::render::LoadedImage;
+use crate::{gpu::GpuContext, render::LoadedImage};
 
 pub struct OutputSurface {
-    output: wl_output::WlOutput,
+    // Drop order is critical: wgpu::Surface must be dropped before LayerSurface/wl_surface.
+    surface: wgpu::Surface<'static>,
     layer_surface: LayerSurface,
-    pool: SlotPool,
+    output: wl_output::WlOutput,
     width: u32,
     height: u32,
     scale_factor: i32,
     configured: bool,
+    needs_reconfigure: bool,
+    surface_format: Option<wgpu::TextureFormat>,
 }
 
 impl OutputSurface {
     pub fn new<D>(
+        instance: &wgpu::Instance,
+        conn: &Connection,
         output: wl_output::WlOutput,
         scale_factor: i32,
         compositor: &CompositorState,
         layer_shell: &LayerShell,
-        shm: &Shm,
         qh: &QueueHandle<D>,
     ) -> Result<Self>
     where
@@ -65,22 +73,47 @@ impl OutputSurface {
         layer_surface.commit();
         drop(region);
 
-        let pool = SlotPool::new(4096, shm).context("Failed to create SlotPool")?;
+        let display_ptr = NonNull::new(conn.backend().display_ptr() as *mut std::ffi::c_void)
+            .context("Wayland display pointer is null")?;
+        let display_handle = RawDisplayHandle::Wayland(WaylandDisplayHandle::new(display_ptr));
+
+        let surface_ptr =
+            NonNull::new(layer_surface.wl_surface().id().as_ptr() as *mut std::ffi::c_void)
+                .context("Wayland surface pointer is null")?;
+        let window_handle = RawWindowHandle::Wayland(WaylandWindowHandle::new(surface_ptr));
+
+        // SAFETY: The Wayland display and surface pointers remain valid for
+        // the lifetime of `wgpu::Surface<'static>`:
+        // - `OutputSurface` drops `surface` before `layer_surface`.
+        // - `AppState` drops `surfaces` before `gpu`.
+        // - `daemon()` drops `app_state` before `event_loop`/`conn`.
+        let surface: wgpu::Surface<'static> = unsafe {
+            instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                raw_display_handle: Some(display_handle),
+                raw_window_handle: window_handle,
+            })
+        }
+        .context("Failed to create wgpu surface")?;
 
         Ok(Self {
-            output,
+            surface,
             layer_surface,
-            pool,
+            output,
             width: 0,
             height: 0,
             scale_factor: scale_factor.max(1),
             configured: false,
+            needs_reconfigure: true,
+            surface_format: None,
         })
     }
 
     pub fn configure(&mut self, width: u32, height: u32) {
-        self.width = width;
-        self.height = height;
+        if self.width != width || self.height != height {
+            self.width = width;
+            self.height = height;
+            self.needs_reconfigure = true;
+        }
         self.configured = true;
     }
 
@@ -88,6 +121,7 @@ impl OutputSurface {
         let clamped = new_scale.max(1);
         if self.scale_factor != clamped {
             self.scale_factor = clamped;
+            self.needs_reconfigure = true;
             true
         } else {
             false
@@ -110,42 +144,135 @@ impl OutputSurface {
         self.layer_surface.wl_surface() == surface
     }
 
-    pub fn draw(&mut self, image: &LoadedImage) -> Result<()> {
+    fn reconfigure_surface(
+        &mut self,
+        gpu: &GpuContext,
+        phys_w: u32,
+        phys_h: u32,
+    ) -> Result<wgpu::TextureFormat> {
+        let adapter = gpu.adapter().context("GPU adapter not available")?;
+        let device = gpu.device().context("GPU device not available")?;
+
+        let caps = self.surface.get_capabilities(adapter);
+
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.has_srgb_suffix())
+            .or_else(|| caps.formats.first().copied())
+            .context("Surface reported no supported formats")?;
+
+        let present_mode = wgpu::PresentMode::Fifo;
+
+        let alpha_mode = if caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::Opaque) {
+            wgpu::CompositeAlphaMode::Opaque
+        } else {
+            wgpu::CompositeAlphaMode::Auto
+        };
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: phys_w,
+            height: phys_h,
+            present_mode,
+            desired_maximum_frame_latency: 1,
+            alpha_mode,
+            view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+
+        self.surface.configure(device, &config);
+        self.surface_format = Some(format);
+        self.needs_reconfigure = false;
+
+        Ok(format)
+    }
+
+    pub fn draw(
+        &mut self,
+        gpu: &mut GpuContext,
+        image: &LoadedImage,
+        compositor: &CompositorState,
+    ) -> Result<()> {
         if !(self.configured && self.width > 0 && self.height > 0) {
             return Ok(());
         }
 
+        gpu.ensure_initialized(&self.surface, image)?;
+
         let scale = self.scale_factor.max(1) as u32;
         let phys_w = self.width.saturating_mul(scale);
         let phys_h = self.height.saturating_mul(scale);
-        let stride = phys_w
-            .checked_mul(4)
-            .with_context(|| format!("Buffer stride overflow for dimensions {phys_w}x{phys_h}"))?;
+
+        let mut format = if self.needs_reconfigure || self.surface_format.is_none() {
+            self.reconfigure_surface(gpu, phys_w, phys_h)?
+        } else {
+            self.surface_format.context("Surface format not available")?
+        };
 
         let _ = self.layer_surface.set_buffer_scale(scale);
 
-        let (buffer, canvas) = self
-            .pool
-            .create_buffer(
-                phys_w as i32,
-                phys_h as i32,
-                stride as i32,
-                wl_shm::Format::Xrgb8888,
-            )
-            .context("Failed to allocate SlotPool buffer")?;
+        if let Ok(region) = Region::new(compositor) {
+            region.add(0, 0, self.width as i32, self.height as i32);
+            self.layer_surface
+                .wl_surface()
+                .set_opaque_region(Some(region.wl_region()));
+        }
 
-        image
-            .render_to_canvas(phys_w, phys_h, canvas)
-            .context("Error rendering image to canvas")?;
+        let surface_texture = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                self.needs_reconfigure = true;
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                debug!("Surface texture outdated or lost, reconfiguring and retrying");
+                format = self.reconfigure_surface(gpu, phys_w, phys_h)?;
+                match self.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(frame) => frame,
+                    wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                        self.needs_reconfigure = true;
+                        frame
+                    }
+                    wgpu::CurrentSurfaceTexture::Timeout => {
+                        debug!("Surface get_current_texture timed out after reconfigure");
+                        return Ok(());
+                    }
+                    wgpu::CurrentSurfaceTexture::Occluded => {
+                        debug!("Surface is occluded after reconfigure");
+                        return Ok(());
+                    }
+                    wgpu::CurrentSurfaceTexture::Outdated
+                    | wgpu::CurrentSurfaceTexture::Lost
+                    | wgpu::CurrentSurfaceTexture::Validation => {
+                        anyhow::bail!("Failed to acquire surface texture after reconfigure");
+                    }
+                }
+            }
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                debug!("Surface get_current_texture timed out");
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                debug!("Surface is occluded");
+                return Ok(());
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                anyhow::bail!("Validation error during get_current_texture");
+            }
+        };
 
-        buffer
-            .attach_to(self.layer_surface.wl_surface())
-            .context("Failed to attach buffer to surface")?;
+        let view = surface_texture
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
 
-        self.layer_surface
-            .wl_surface()
-            .damage_buffer(0, 0, phys_w as i32, phys_h as i32);
-        self.layer_surface.commit();
+        gpu.render(&view, format)?;
+
+        gpu.queue()
+            .context("GPU queue not available")?
+            .present(surface_texture);
 
         debug!(
             "Presented frame on surface: {phys_w}x{phys_h} (scale {})",

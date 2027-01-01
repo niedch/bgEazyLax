@@ -1,0 +1,5 @@
+[[layers]]
+image = "background.jpg"
+
+[[layers]]
+image = "foreground.jpg"

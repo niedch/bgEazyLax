@@ -12,16 +12,18 @@ clap = { version = "4.6.10", features = ["derive"] }
 
 # Wayland client toolkit & core protocol bindings
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop"] }
-wayland-client = "0.31"
+wayland-client = { version = "0.31", features = ["system"] }
+
+# GPU rendering & Wayland WSI interop
+wgpu = "31.0"
+raw-window-handle = "0.6"
+pollster = "0.4"
 
 # Event loop multiplexing & Unix signal handling
 calloop = { version = "0.14", features = ["signals"] }
 
 # Image decoding (PNG, JPEG, WebP)
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
-
-# High-performance SIMD image resizing
-fast_image_resize = { version = "6", features = ["image"] }
 
 # Error handling & structured logging
 anyhow = "1.0"

@@ -1,5 +1,6 @@
 mod cli;
 mod dmenu;
+mod gpu;
 mod render;
 mod wayland;
 
@@ -16,6 +17,7 @@ use wayland_client::globals::registry_queue_init;
 use crate::cli::{Cli, Command, DMenuArgs, DaemonArgs};
 use crate::dmenu::menu_builder::DMenuBuilder;
 use crate::dmenu::menu_row::DMenuRow;
+use crate::gpu::GpuContext;
 use crate::render::LoadedImage;
 use crate::wayland::AppState;
 use clap::Parser;
@@ -32,7 +34,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
-    let loaded = LoadedImage::load(&daemon_args.image.as_path()).with_context(|| {
+    let loaded = LoadedImage::load(&daemon_args.image).with_context(|| {
         format!(
             "Failed to load wallpaper image: {}",
             daemon_args.image.display()
@@ -53,16 +55,20 @@ fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
         .context("Failed to initialize Wayland registry and event queue")?;
     let qh = event_queue.handle();
 
-    let mut app_state = AppState::new(&globals, &qh, image, daemon_args)
+    // Declare event_loop and loop_handle BEFORE app_state so on scope exit
+    // (normal return or `?` error unwind), app_state drops before event_loop
+    // (which owns WaylandSource, conn, and event_queue).
+    let mut event_loop =
+        EventLoop::<AppState>::try_new().context("Failed to create calloop event loop")?;
+    let loop_handle = event_loop.handle();
+
+    let gpu = GpuContext::new();
+    let mut app_state = AppState::new(&globals, &qh, gpu, image, daemon_args)
         .context("Failed to initialize application state. Note: zwlr_layer_shell_v1 is required (GNOME is unsupported)")?;
 
     event_queue
         .roundtrip(&mut app_state)
         .context("Initial Wayland roundtrip failed")?;
-
-    let mut event_loop =
-        EventLoop::<AppState>::try_new().context("Failed to create calloop event loop")?;
-    let loop_handle = event_loop.handle();
 
     WaylandSource::new(conn, event_queue)
         .insert(loop_handle.clone())
@@ -96,6 +102,8 @@ fn daemon(daemon_args: DaemonArgs) -> anyhow::Result<()> {
             .dispatch(None, &mut app_state)
             .context("Event loop dispatch failed")?;
     }
+
+    drop(app_state);
 
     info!("bgEasyLax daemon exited cleanly");
     Ok(())
